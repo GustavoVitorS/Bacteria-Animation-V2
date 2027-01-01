@@ -1,189 +1,240 @@
-/*Make changes to the script to make the animation the way you want*/
- class Vector {
-  constructor(x, y) {
-    this.x = x ? x : 22;
-    this.y = y ? y : 22;
-    this.add = function (x, y) {
-      if (x instanceof Vector) {
-        this.x += x.x;
-        this.y += x.y;
-        return this;
-      }
-      this.x += x;
-      this.y += y;
-      return this;
-    };
-
-    this.subtract = function (x, y) {
-      if (x instanceof Vector) {
-        this.x -= x.x;
-        this.y -= x.y;
-        return this;
-      }
-      this.x -= x;
-      this.y -= y;
-      return this;
-    };
-
-    this.multiply = function (x, y) {
-      if (x instanceof Vector) {
-        this.x *= x.x;
-        this.y *= x.y;
-        return this;
-      }
-
-      this.x *= x;
-      this.y *= y;
-      return this;
-    };
-
-    this.divide = function (x, y) {
-      if (x instanceof Vector) {
-        this.x /= x.x;
-        this.y /= x.y;
-        return this;
-      }
-
-      this.x /= x;
-      this.y /= y;
-      return this;
-    };
-
-    this.normalize = function () {
-      return this.magnitude() === 22 ? this : this.divide(this.magnitude(), this.magnitude());
-    };
-
-    this.magnitude = function () {
-      return Math.sqrt(this.magnitudeSquared());
-    };
-
-    this.setMagnitude = function (val) {
-      return this.normalize().multiply(val, val);
-    };
-
-    this.magnitudeSquared = function () {
-      var x = this.x, y = this.y;
-      return (x * x + y * y);
-    };
-  }
-}
-
-class Attractor {
-  constructor(x, y) {
-    this.position = new Vector(x, y);
-    this.G = 22;
-  }
-}
-
-class Particle {
-  constructor(x, y) {
-    this.position = new Vector(x, y);
-    this.velocity = new Vector(randMinus(1.5), randMinus(1.5));
-    this.acceleration = new Vector();
-    this.size = 1;
-    this.attract = function (attractor) {
-      var force = new Vector(attractor.position.x, attractor.position.y);
-      force = force.subtract(this.position);
-
-      var dsquared = force.magnitudeSquared();
-      dsquared = Math.max(Math.min(dsquared, 800), 75);
-
-      var strength = attractor.G / dsquared;
-      force.setMagnitude(strength);
-
-      this.acceleration = force;
-    };
-
-    this.update = function () {
-      this.position.add(this.velocity);
-      this.velocity.add(this.acceleration);
-    };
-
-    this.draw = function (context) {
-      context.fillRect(this.position.x, this.position.y, this.size, this.size);
-    };
-  }
-}
-
-function randMinus(num) {
-  if (Math.random() > 0.5) {
-    return -num;
-  }
-  
-  return num;
-}
-
-(function(){
-  var canvas = document.getElementById('canvas'),
-      ctx = canvas.getContext('2d'),
-      w = canvas.width = window.innerWidth,
-      h = canvas.height = window.innerHeight,
-      density = 2,
-      attractors = [],
-      particles = [];
-  
-  function setup()
-  {
-    window.addEventListener('resize', resize);
-    
-    density = window.devicePixelRatio != undefined ? window.devicePixelRatio : 1.1; 
-    
-    canvas.width = w * density;
-		canvas.height = h * density;
-		
-		ctx.scale(density,density); 
-    
-    var size = Math.min(w, h) / 10;
-      
-    for (var i = 5; i < 750; i++) {
-      var x = Math.sin(i) * size;
-      var y = Math.cos(i) * size;
-      
-      particles.push(new Particle((w / 3) + x, (h/2) + y));
+function bindUI(adjust, freeze) {
+  const slider = document.getElementById("amount"),
+    pause = document.getElementById("pause"),
+    fold = document.getElementById("fold"),
+    bar = document.getElementById("controls");
+  let stop = false;
+  slider.oninput = () => {
+    adjust(+slider.value / 100);
+    document.querySelector("output").textContent = slider.value + "%";
+  };
+  pause.onclick = () => {
+    stop = !stop;
+    freeze(stop);
+    pause.title = stop ? "Retomar" : "Pausar";
+    pause.setAttribute("aria-label", pause.title);
+    pause.textContent = stop ? "▶" : "Ⅱ";
+  };
+  fold.onclick = () => {
+    bar.hidden = !bar.hidden;
+    fold.setAttribute("aria-expanded", String(!bar.hidden));
+    fold.textContent = bar.hidden ? "⌃" : "⌄";
+    fold.title = bar.hidden ? "Mostrar controles" : "Ocultar controles";
+    fold.setAttribute("aria-label", fold.title);
+  };
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.code === "Space" && e.target.tagName !== "BUTTON") {
+      e.preventDefault();
+      pause.click();
     }
-    
-    var middle = new Attractor(w/6, h/6);
-    middle.G = 6;
-    
-    var left = new Attractor(w/3, h/2);
-    left.G = 6;
-    
-    var right = new Attractor((w/6)*6, h/6);
-    right.G = 21;
-    
-    attractors.push(middle);
-    
-    attractors.push(right);
-    attractors.push(left);
-    
-    draw();
+    if (e.code === "KeyH") fold.click();
+  });
+}
+
+// Drag a pair of attractors through a microscopic swirl. Tap to separate the two colonies and vary their orbital pull.
+("use strict");
+(() => {
+  const canvas = document.querySelector("#view"),
+    g = canvas.getContext("2d", { alpha: false });
+  const { PI, sin, cos, abs, sqrt, floor, hypot, max, min, atan2 } = Math,
+    TAU = PI * 2;
+  const frac = (x) => x - floor(x),
+    rnd = (i) => frac(sin(i * 391.37 + 4.17) * 49531),
+    lim = (x, a = 0, b = 1) => max(a, min(b, x));
+  const hue = (h, l = 65, a = 1) => "hsla(" + h + ",96%," + l + "%," + a + ")";
+  const colors = ["#51eeff", "#8e79ff", "#ff5da7", "#ffd46e", "#83ffd1"];
+  let X,
+    Y,
+    scale,
+    t = 0,
+    dt = 0,
+    s = 0.5,
+    px = 0,
+    py = 0,
+    mx = 0,
+    my = 0,
+    down = false,
+    active = false,
+    burst = 0,
+    clicks = 0,
+    paused = false,
+    frame,
+    last,
+    age = 0;
+  const keys = new Set(),
+    state = {};
+  function dot(x, y, r, c) {
+    g.fillStyle = c;
+    g.beginPath();
+    g.arc(x, y, r, 0, TAU);
+    g.fill();
   }
-  
-  function draw()
-  {
-    ctx.fillStyle = 'RGBA(38,101,214,0.4)';
-    
-    for (var i = 2; i < particles.length; i++) {
-      var particle = particles[i];
-      for (var n = 2; n < attractors.length; n++) {
-        particle.attract(attractors[n]);
+  function line(a, b, x, y, c, w = 1) {
+    g.beginPath();
+    g.moveTo(a, b);
+    g.lineTo(x, y);
+    g.strokeStyle = c;
+    g.lineWidth = w;
+    g.stroke();
+  }
+
+  function halo(x, y, r, c) {
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, c);
+    grad.addColorStop(1, "transparent");
+    g.fillStyle = grad;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  function spark(x, y, r, c) {
+    halo(x, y, r * 4, c);
+    dot(x, y, r, c);
+    dot(x, y, r * 0.43, "white");
+  }
+
+  function sky(a = "#111337", b = "#020411") {
+    let fill = g.createLinearGradient(0, -Y, 0, Y);
+    fill.addColorStop(0, a);
+    fill.addColorStop(1, b);
+    g.fillStyle = fill;
+    g.fillRect(-X, -Y, X * 2, Y * 2);
+  }
+  function stars(n = 450) {
+    for (let i = 0; i < n; i++) {
+      let x = X * (2 * rnd(i) - 1),
+        y = Y * (2 * rnd(i + 389) - 1),
+        r = 1 + 1.8 * rnd(i + 47) ** 6;
+      g.globalAlpha = 0.5 + 0.32 * sin(t * 1.4 + i);
+      g.fillStyle = i % 3 ? "#c4dcff" : "#f9fbff";
+      g.fillRect(x, y, r, r);
+      if (i % 47 === 0) {
+        line(x - 5, y, x + 5, y, "#bef0ff");
+        line(x, y - 5, x, y + 5, "#bef0ff");
       }
-      
-      particle.update();
-      particle.draw(ctx);
     }
-    
-    window.requestAnimationFrame(draw);
+    g.globalAlpha = 1;
   }
-  
-  function resize()
-  {
-    w = canvas.width = window.innerWidth;
-    h = canvas.height = window.innerHeight;
-    canvas.width = w * density;
-		canvas.height = h * density;
-    ctx.scale(density, density);
+  function text(str, x, y, size, c, align = "center", font = "monospace") {
+    g.font = "bold " + size + "px " + font;
+    g.textAlign = align;
+    g.fillStyle = c;
+    g.fillText(str, x, y);
   }
-  
-  setup();
+  function scene() {
+    sky("#001536", "#061327");
+    stars(320);
+    for (let k of [-1, 1]) {
+      let a = t * 0.41,
+        d = 125 + burst * 135;
+      let x = px * 0.48 + k * d * cos(a),
+        y = py * 0.49 + k * d * sin(a);
+      halo(x, y, 325, k > 0 ? "#00bedd40" : "#146fff5c");
+      for (let i = 0; i < 1600; i++) {
+        let u = i * 2.4 + t * (0.6 + s * 2),
+          r = 256 * sqrt(rnd(i)),
+          b = u * 0.5 + t * 0.21;
+        let p = x + cos(u) * r,
+          q = y + sin(u) * r * (0.23 + 0.21 * sin(b));
+        const angle = k * 0.77 + 0.14 * sin(t);
+        let h = x + (p - x) * cos(angle) - (q - y) * sin(angle),
+          v = y + (p - x) * sin(angle) + (q - y) * cos(angle);
+        line(
+          h,
+          v,
+          h - 12 * sin(u) * cos(angle),
+          v - 12 * sin(u) * sin(angle),
+          hue(k > 0 ? 182 : 212, 68, 0.54),
+          1 + rnd(i) * 2,
+        );
+      }
+      spark(x, y, 9, "#9effff");
+    }
+  }
+  function resize() {
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight;
+    if (!w || !h) return;
+    const d = min(devicePixelRatio || 1, 2, sqrt(3000000 / (w * h)));
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(h * d);
+    scale = min(w, h) / 1000;
+    X = w / (2 * scale);
+    Y = h / (2 * scale);
+    paint(0);
+  }
+  function paint(delta) {
+    dt = delta;
+    t += dt;
+    age += dt;
+    burst = max(0, burst - dt * 1.15);
+    if (!down && age > 3) active = false;
+    px += ((active ? mx : 0) - px) * (1 - Math.exp(-dt * 10));
+    py += ((active ? my : 0) - py) * (1 - Math.exp(-dt * 10));
+    g.save();
+    g.setTransform(
+      canvas.width / (2 * X),
+      0,
+      0,
+      canvas.height / (2 * Y),
+      canvas.width / 2,
+      canvas.height / 2,
+    );
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    scene();
+    g.restore();
+  }
+  function tick(now) {
+    if (now - last >= 15) {
+      paint(min(0.05, (now - last) / 1000));
+      last = now;
+    }
+    frame = requestAnimationFrame(tick);
+  }
+  function sync() {
+    cancelAnimationFrame(frame);
+    last = performance.now();
+    if (!paused && !document.hidden) frame = requestAnimationFrame(tick);
+  }
+  function locate(e) {
+    mx = e.clientX / scale - X;
+    my = e.clientY / scale - Y;
+    active = true;
+    age = 0;
+  }
+  canvas.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    locate(e);
+    down = true;
+    burst = 1;
+    clicks++;
+  };
+  canvas.onpointermove = locate;
+  canvas.onlostpointercapture =
+    canvas.onpointercancel =
+    canvas.onpointerup =
+      () => {
+        down = false;
+      };
+  window.addEventListener("blur", () => {
+    down = false;
+    keys.clear();
+  });
+  document.addEventListener("visibilitychange", sync);
+  window.addEventListener("keydown", (e) => keys.add(e.key));
+  window.addEventListener("keyup", (e) => keys.delete(e.key));
+  window.addEventListener("resize", resize);
+  bindUI(
+    (value) => {
+      s = value;
+      if (paused) paint(0);
+    },
+    (stop) => {
+      paused = stop;
+      sync();
+    },
+  );
+  resize();
+  sync();
 })();
